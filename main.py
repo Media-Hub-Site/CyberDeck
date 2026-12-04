@@ -15,6 +15,7 @@ from core.theme import (
     WINDOW_WIDTH, WINDOW_HEIGHT, FPS
 )
 from core.sound import SoundEngine
+from core.updater import check_for_update_async, download_and_install_update, get_current_version
 from minigames.circuit import CircuitGame
 from minigames.breach import BreachGame
 from minigames.signal import SignalGame
@@ -66,6 +67,34 @@ class CyberDeckLauncher:
             }
         ]
         self.selected_module = 0
+        self.app_version = get_current_version()
+        self.update_info = None
+        self.update_downloading = False
+        self.update_progress = 0
+        self.update_error = ""
+        self.update_btn_rect = pygame.Rect(685, 52, 210, 44)
+        self._should_exit_for_update = False
+        check_for_update_async(self._on_update_found)
+
+    def _on_update_found(self, info):
+        self.update_info = info
+
+    def _trigger_update(self):
+        if not self.update_info or self.update_downloading:
+            return
+        self.update_downloading = True
+        self.update_progress = 0
+        self.update_error = ""
+        download_and_install_update(
+            self.update_info,
+            on_progress=lambda pct: setattr(self, "update_progress", pct),
+            on_error=self._on_update_error,
+            on_ready_to_exit=lambda: setattr(self, "_should_exit_for_update", True),
+        )
+
+    def _on_update_error(self, msg):
+        self.update_downloading = False
+        self.update_error = msg
 
     def start_game(self, game_id):
         if game_id == "CIRCUIT":
@@ -83,6 +112,10 @@ class CyberDeckLauncher:
 
     def handle_menu_click(self, pos):
         mx, my = pos
+        if self.update_info and self.update_btn_rect.collidepoint(mx, my):
+            self.sounds.play('click')
+            self._trigger_update()
+            return
         start_y = 150
         for idx, mod in enumerate(self.modules):
             card_rect = pygame.Rect(40, start_y + idx * 145, 880, 125)
@@ -113,6 +146,8 @@ class CyberDeckLauncher:
                             running = False
                     elif event.key == pygame.K_r and self.active_game:
                         self.active_game.init_level()
+                    elif event.key == pygame.K_u and self.current_screen == "MENU" and self.update_info:
+                        self._trigger_update()
 
                 if self.current_screen == "MENU":
                     if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -121,6 +156,10 @@ class CyberDeckLauncher:
                     if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                         if self.active_game:
                             self.active_game.handle_click(event.pos)
+
+            if self._should_exit_for_update:
+                running = False
+                continue
 
             # Lógica de actualización
             if self.current_screen != "MENU" and self.active_game:
@@ -149,7 +188,7 @@ class CyberDeckLauncher:
         # Indicador de estado y sonido
         sound_status = "MUTED" if self.sounds.muted else "ACTIVO"
         sound_color = COLOR_MAGENTA if self.sounds.muted else COLOR_GREEN
-        tag_status = self.font_mono.render(f"AUDIO: {sound_status} [Tecla M]  |  ESTADO: ONLINE", True, sound_color)
+        tag_status = self.font_mono.render(f"AUDIO: {sound_status} [Tecla M]  |  v{self.app_version}  |  ONLINE", True, sound_color)
         self.screen.blit(tag_status, (65, 48))
 
         brand = self.font_brand.render("CYBERDECK", True, COLOR_CYAN)
@@ -157,8 +196,24 @@ class CyberDeckLauncher:
         self.screen.blit(brand, (65, 70))
         self.screen.blit(sub_brand, (270, 82))
 
-        # Tarjetas de selección de módulo
+        # Botón de actualización standalone en el header si hay un nuevo release
         mx, my = pygame.mouse.get_pos()
+        if self.update_info:
+            is_upd_hover = self.update_btn_rect.collidepoint(mx, my)
+            upd_bg = COLOR_CYAN if (is_upd_hover and not self.update_downloading) else (22, 46, 62)
+            upd_txt = COLOR_BG if (is_upd_hover and not self.update_downloading) else COLOR_CYAN
+            pygame.draw.rect(self.screen, upd_bg, self.update_btn_rect, border_radius=8)
+            pygame.draw.rect(self.screen, COLOR_CYAN, self.update_btn_rect, width=2, border_radius=8)
+            if self.update_downloading:
+                lbl_text = f"ACTUALIZANDO {self.update_progress}%"
+            elif self.update_error:
+                lbl_text = "REINTENTAR UPDATE [U]"
+            else:
+                lbl_text = f"ACTUALIZAR v{self.update_info['version']} [U]"
+            upd_lbl = self.font_mono.render(lbl_text, True, upd_txt)
+            self.screen.blit(upd_lbl, upd_lbl.get_rect(center=self.update_btn_rect.center))
+
+        # Tarjetas de selección de módulo
         start_y = 150
         for idx, mod in enumerate(self.modules):
             card_rect = pygame.Rect(40, start_y + idx * 145, 880, 125)

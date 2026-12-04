@@ -8,8 +8,9 @@ a = Analysis(
     ['main.py'],
     pathex=['.'],
     binaries=[],
-    datas=[],
+    datas=[('version.json', '.')] if os.path.isfile('version.json') else [],
     hiddenimports=[
+    'core.updater',
         'pygame',
         'pygame.mixer',
         'pygame.font',
